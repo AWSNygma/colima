@@ -2,6 +2,8 @@ package docker
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"time"
@@ -94,8 +96,13 @@ func (d dockerRuntime) Start(ctx context.Context) error {
 	// ensure docker is accessible without root
 	// otherwise, restart to ensure user is added to docker group
 	a.Add(func() error {
-		if err := environment.Probe(d.guest, "docker", "info"); err == nil {
+		err := environment.Probe(d.guest, "docker", "info")
+		if err == nil {
 			return nil
+		}
+		// a slow response is not a permission issue, restarting would not help.
+		if errors.Is(err, context.DeadlineExceeded) {
+			return cli.ErrNonFatal(fmt.Errorf("docker is slow to respond: %w", err))
 		}
 		ctx := context.WithValue(ctx, cli.CtxKeyQuiet, true)
 		return d.guest.Restart(ctx)

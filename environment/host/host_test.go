@@ -3,7 +3,6 @@ package host
 import (
 	"context"
 	"errors"
-	"strings"
 	"testing"
 	"time"
 )
@@ -15,7 +14,7 @@ func Test_WithContext_killsSubprocesses(t *testing.T) {
 	start := time.Now()
 	// the nested process holds on to the output if not killed
 	_, err := New().WithContext(ctx).RunOutput("sh", "-c", "sleep 30; true")
-	if err == nil || !strings.Contains(err.Error(), context.DeadlineExceeded.Error()) {
+	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Errorf("RunOutput() error = %v, want deadline exceeded", err)
 	}
 	if elapsed := time.Since(start); elapsed > 1500*time.Millisecond {

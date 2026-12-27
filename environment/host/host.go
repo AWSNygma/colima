@@ -144,7 +144,7 @@ func errCmd(args []string, stderr bytes.Buffer, err error) error {
 	if len(output) > 0 {
 		output = output[:len(output)-1]
 	}
-	return fmt.Errorf("error running %v, output: %s, err: %s", args, strconv.Quote(output), strconv.Quote(err.Error()))
+	return fmt.Errorf("error running %v, output: %s, err: %w", args, strconv.Quote(output), err)
 }
 
 func (h hostEnv) RunInteractive(args ...string) error {
