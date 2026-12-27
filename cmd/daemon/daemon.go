@@ -44,6 +44,10 @@ func daemonize() (ctx *godaemon.Context, child bool, err error) {
 		return ctx, false, nil
 	}
 
+	// the daemon holds the lock on the pid file, inherited from the parent as fd 4.
+	// prevent subprocesses from inheriting it and outliving the daemon with the lock.
+	syscall.CloseOnExec(4)
+
 	logrus.Info("- - - - - - - - - - - - - - -")
 	logrus.Info("daemon started by colima")
 	logrus.Infof("Run `/usr/bin/pkill -F %s` to kill the daemon", info.PidFile)
@@ -125,6 +129,13 @@ func status() error {
 		return fmt.Errorf("invalid pid: %v", string(p))
 	}
 
+	// the pid may have been reused by an unrelated process if the daemon did not exit cleanly.
+	if locked, err := pidFileLocked(info.PidFile); err != nil {
+		return fmt.Errorf("error checking pid file lock: %w", err)
+	} else if !locked {
+		return fmt.Errorf("stale pid file: %s", info.PidFile)
+	}
+
 	process, err := os.FindProcess(pid)
 	if err != nil {
 		return fmt.Errorf("process not found: %v", err)
@@ -135,6 +146,22 @@ func status() error {
 	}
 
 	return nil
+}
+
+// pidFileLocked checks if the pid file is locked by a running daemon.
+func pidFileLocked(file string) (bool, error) {
+	f, err := os.Open(file)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = f.Close() }()
+
+	// the lock (if acquired) is released when the file is closed.
+	err = syscall.Flock(int(f.Fd()), syscall.LOCK_SH|syscall.LOCK_NB)
+	if err == syscall.EWOULDBLOCK {
+		return true, nil
+	}
+	return false, err
 }
 
 const (
