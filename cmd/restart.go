@@ -1,9 +1,11 @@
 package cmd
 
 import (
+	"fmt"
 	"time"
 
 	"github.com/abiosoft/colima/cmd/root"
+	"github.com/abiosoft/colima/config"
 	"github.com/abiosoft/colima/config/configmanager"
 	"github.com/abiosoft/colima/environment/vm/lima/limautil"
 	"github.com/spf13/cobra"
@@ -28,6 +30,12 @@ should return it back to its previous state.`,
 			return err
 		}
 
+		// ensure the config is usable before stopping
+		conf, err := restartConfig()
+		if err != nil {
+			return fmt.Errorf("cannot restart: %w", err)
+		}
+
 		app := newApp()
 
 		if err := app.Stop(restartCmdArgs.force); err != nil {
@@ -37,13 +45,36 @@ should return it back to its previous state.`,
 		// delay a bit before starting
 		time.Sleep(time.Second * 3)
 
-		config, err := configmanager.Load()
-		if err != nil {
-			return err
-		}
-
-		return app.Start(config)
+		return app.Start(conf)
 	},
+}
+
+// restartConfig returns the validated config to restart the current instance with.
+func restartConfig() (config.Config, error) {
+	conf, err := configmanager.Load()
+	if err != nil {
+		return conf, err
+	}
+
+	// the config file is missing when started without saving the config,
+	// use the config of the instance.
+	if conf.Empty() {
+		conf, err = configmanager.LoadInstance()
+		if err != nil {
+			return conf, err
+		}
+		if conf.Empty() {
+			return conf, fmt.Errorf("no config found for %s", config.CurrentProfile().DisplayName)
+		}
+	}
+
+	setConfigDefaults(&conf)
+	setFixedConfigs(&conf)
+
+	if err := configmanager.ValidateConfig(conf); err != nil {
+		return conf, fmt.Errorf("error in config: %w", err)
+	}
+	return conf, nil
 }
 
 func init() {
