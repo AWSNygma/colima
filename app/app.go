@@ -368,13 +368,14 @@ type statusInfo struct {
 
 func (c colimaApp) getStatus() (status statusInfo, err error) {
 	ctx := context.Background()
-	if !c.guest.Running(ctx) {
+	inst, err := limautil.Instance()
+	if err != nil || !inst.Running() {
 		return status, fmt.Errorf("%s is not running", config.CurrentProfile().DisplayName)
 	}
 
-	currentRuntime, err := c.currentRuntime(ctx)
-	if err != nil {
-		return status, err
+	currentRuntime := c.guest.Get(environment.ContainerRuntimeKey)
+	if currentRuntime == "" {
+		return status, fmt.Errorf("error retrieving current runtime: empty value")
 	}
 
 	status.DisplayName = config.CurrentProfile().DisplayName
@@ -383,10 +384,10 @@ func (c colimaApp) getStatus() (status statusInfo, err error) {
 	if !conf.Empty() {
 		status.Driver = conf.DriverLabel()
 	}
-	status.Arch = string(c.guest.Arch())
+	status.Arch = inst.Arch
 	status.Runtime = currentRuntime
 	status.MountType = conf.MountType
-	ipAddress := limautil.IPAddress(config.CurrentProfile().ID)
+	ipAddress := inst.ReachableIPAddress()
 	if ipAddress != "127.0.0.1" {
 		status.IPAddress = ipAddress
 	}
@@ -404,11 +405,9 @@ func (c colimaApp) getStatus() (status statusInfo, err error) {
 	if k, err := c.Kubernetes(); err == nil && k.Running(ctx) {
 		status.Kubernetes = true
 	}
-	if inst, err := limautil.Instance(); err == nil {
-		status.CPU = inst.CPU
-		status.Memory = inst.Memory
-		status.Disk = inst.Disk
-	}
+	status.CPU = inst.CPU
+	status.Memory = inst.Memory
+	status.Disk = inst.Disk
 	return status, nil
 }
 
@@ -494,10 +493,12 @@ func (c colimaApp) Version() error {
 		fmt.Println(cont.Version(ctx))
 	}
 
-	if kube != nil && kube.Version(ctx) != "" {
-		fmt.Println()
-		fmt.Println(kubernetes.Name)
-		fmt.Println(kube.Version(ctx))
+	if kube != nil {
+		if version := kube.Version(ctx); version != "" {
+			fmt.Println()
+			fmt.Println(kubernetes.Name)
+			fmt.Println(version)
+		}
 	}
 
 	return nil
@@ -629,35 +630,24 @@ func (c *colimaApp) Update() error {
 
 // guestResponsive checks if the guest VM is responsive.
 func (c colimaApp) guestResponsive() bool {
-	done := make(chan bool, 1)
-	timeout := time.After(5 * time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
 
-	go func() {
-		err := c.guest.RunQuiet("true")
-		done <- err == nil
-	}()
-
-	select {
-	case responsive := <-done:
-		return responsive
-	case <-timeout:
-		log.Debugln("vm not responsive: check timed out after 5 seconds")
+	if err := c.guest.WithContext(ctx).RunQuiet("true"); err != nil {
+		log.Debugln(fmt.Errorf("vm not responsive: %w", err))
 		return false
 	}
+	return true
 }
 
 func generateSSHConfig(modifySSHConfig bool) error {
-	instances, err := limautil.Instances()
+	instances, err := limautil.RunningInstances()
 	if err != nil {
 		return fmt.Errorf("error retrieving instances: %w", err)
 	}
 	var buf bytes.Buffer
 
 	for _, i := range instances {
-		if !i.Running() {
-			continue
-		}
-
 		profile := config.ProfileFromName(i.Name)
 		resp, err := limautil.ShowSSH(profile.ID)
 		if err != nil {

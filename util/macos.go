@@ -9,6 +9,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/abiosoft/colima/cli"
 	"github.com/coreos/go-semver/semver"
@@ -75,14 +76,26 @@ type chipTypeDetector interface {
 	GetChipType() (string, error)
 }
 
-// systemProfilerChipDetector is the production implementation that calls
-// `system_profiler -json SPHardwareDataType`.
+// systemProfilerChipDetector is the production implementation that uses sysctl
+// and falls back to `system_profiler -json SPHardwareDataType`.
 type systemProfilerChipDetector struct{}
 
-func (d systemProfilerChipDetector) GetChipType() (string, error) {
+func (d systemProfilerChipDetector) GetChipType() (string, error) { return chipType() }
+
+// chipType returns the chip type and is computed once as system_profiler is slow.
+var chipType = sync.OnceValues(func() (string, error) {
 	if !MacOS() {
 		return "", fmt.Errorf("not macOS")
 	}
+
+	// sysctl does not require a subprocess.
+	// the number is missing in some environments e.g. virtual machines, use system_profiler for those.
+	if brand, err := sysctl("machdep.cpu.brand_string"); err == nil {
+		if _, ok := parseMNumber(brand); ok || !strings.HasPrefix(brand, "Apple") {
+			return brand, nil
+		}
+	}
+
 	var resp struct {
 		SPHardwareDataType []struct {
 			ChipType string `json:"chip_type"`
@@ -106,7 +119,7 @@ func (d systemProfilerChipDetector) GetChipType() (string, error) {
 	}
 
 	return resp.SPHardwareDataType[0].ChipType, nil
-}
+})
 
 // chipDetector is the instance used by IsMxOrNewer. Tests can replace
 // this with a fake implementation.
@@ -141,14 +154,17 @@ func RosettaRunning() bool {
 }
 
 // macOSProductVersion returns the host's macOS version.
-func macOSProductVersion() (*semver.Version, error) {
-	cmd := exec.Command("sw_vers", "-productVersion")
-	// output is like "12.3.1\n"
-	b, err := cmd.Output()
-	if err != nil {
-		return nil, fmt.Errorf("failed to execute %v: %w", cmd.Args, err)
+var macOSProductVersion = sync.OnceValues(func() (*semver.Version, error) {
+	verTrimmed, err := sysctl("kern.osproductversion")
+	if err != nil || verTrimmed == "" {
+		cmd := exec.Command("sw_vers", "-productVersion")
+		// output is like "12.3.1\n"
+		b, err := cmd.Output()
+		if err != nil {
+			return nil, fmt.Errorf("failed to execute %v: %w", cmd.Args, err)
+		}
+		verTrimmed = strings.TrimSpace(string(b))
 	}
-	verTrimmed := strings.TrimSpace(string(b))
 	// macOS 12.4 returns just "12.4\n"
 	for strings.Count(verTrimmed, ".") < 2 {
 		verTrimmed += ".0"
@@ -158,4 +174,4 @@ func macOSProductVersion() (*semver.Version, error) {
 		return nil, fmt.Errorf("failed to parse macOS version %q: %w", verTrimmed, err)
 	}
 	return verSem, nil
-}
+})

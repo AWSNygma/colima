@@ -45,6 +45,8 @@ func (c *curlDownloader) Download(r Request, destPath string) error {
 	args := []string{
 		"-fSL",    // fail on HTTP errors, show errors, follow redirects
 		"-C", "-", // resume if possible (auto-detect offset)
+		"--connect-timeout", "30",
+		"--speed-limit", "1", "--speed-time", "60", // abort if stalled
 		"--progress-bar", // show progress bar
 		"-o", destPath,   // output file
 		r.URL,

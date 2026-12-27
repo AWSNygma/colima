@@ -85,7 +85,9 @@ func (l *limaVM) removeIncusContainerRoute() {
 		return
 	}
 
-	if l.conf.Runtime != incus.Name {
+	// the instance config is used as the VM may have been started by another process.
+	conf, _ := configmanager.LoadInstance()
+	if conf.Runtime != incus.Name {
 		return
 	}
 

@@ -71,3 +71,28 @@ func TestHTTPClient_Download_resume(t *testing.T) {
 		})
 	}
 }
+
+func TestHTTPClient_Download_stalled(t *testing.T) {
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Length", "100")
+		_, _ = w.Write([]byte("partial"))
+		w.(http.Flusher).Flush()
+		<-release
+	}))
+	defer srv.Close()
+	defer close(release)
+
+	client := NewHTTPClient()
+	client.stallTimeout = 200 * time.Millisecond
+	dest := filepath.Join(t.TempDir(), "file")
+
+	_, err := client.Download(context.Background(), DownloadOptions{URL: srv.URL, DestPath: dest})
+	if !errors.Is(err, ErrDownloadStalled) {
+		t.Errorf("Download() error = %v, want %v", err, ErrDownloadStalled)
+	}
+	// available for resuming
+	if b, _ := os.ReadFile(dest); string(b) != "partial" {
+		t.Errorf("content = %q, want partial content", b)
+	}
+}

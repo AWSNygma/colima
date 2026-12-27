@@ -3,8 +3,11 @@ package docker
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net"
 	"net/url"
+	"slices"
+	"strings"
 )
 
 const daemonFile = "/etc/docker/daemon.json"
@@ -52,10 +55,38 @@ func resolveHostProxy(hostProxy, hostGateway string) string {
 	return hostProxy
 }
 
-func (d dockerRuntime) createDaemonFile(conf map[string]any, env map[string]string) error {
-	if conf == nil {
-		conf = map[string]any{}
+// withCgroupDriver adds the cgroupfs driver to the exec-opts, if a driver is not set.
+func withCgroupDriver(execOpts any) any {
+	const key = "native.cgroupdriver="
+	const driver = key + "cgroupfs"
+
+	var opts []any
+	switch v := execOpts.(type) {
+	case nil:
+	case []any: // from the config file
+		opts = slices.Clone(v)
+	case []string:
+		for _, opt := range v {
+			opts = append(opts, opt)
+		}
+	default:
+		// invalid value, leave for docker to report
+		return execOpts
 	}
+
+	for _, opt := range opts {
+		if s, ok := opt.(string); ok && strings.HasPrefix(s, key) {
+			return opts
+		}
+	}
+	return append(opts, driver)
+}
+
+func (d dockerRuntime) createDaemonFile(conf map[string]any, env map[string]string) error {
+	userConf := conf
+	// the user's config must not be modified, it is used afterwards.
+	conf = map[string]any{}
+	maps.Copy(conf, userConf)
 
 	// enable buildkit (if not set by user)
 	if _, ok := conf["features"]; !ok {
@@ -66,11 +97,8 @@ func (d dockerRuntime) createDaemonFile(conf map[string]any, env map[string]stri
 	}
 
 	// enable cgroupfs for k3s (if not set by user)
-	if _, ok := conf["exec-opts"]; !ok {
-		conf["exec-opts"] = []string{"native.cgroupdriver=cgroupfs"}
-	} else if opts, ok := conf["exec-opts"].([]string); ok {
-		conf["exec-opts"] = append(opts, "native.cgroupdriver=cgroupfs")
-	}
+	conf["exec-opts"] = withCgroupDriver(conf["exec-opts"])
+
 	// remove host-gateway-ip if set by the user
 	// to avoid clash with systemd configuration
 	delete(conf, hostGatewayIPKey)
@@ -79,7 +107,7 @@ func (d dockerRuntime) createDaemonFile(conf map[string]any, env map[string]stri
 	// according to https://docs.docker.com/config/daemon/systemd/#httphttps-proxy
 	if vars := d.proxyEnvVars(env); !vars.empty() {
 		proxyConf := map[string]any{}
-		hostGatewayIP, err := getHostGatewayIp(d, conf)
+		hostGatewayIP, err := getHostGatewayIp(d, userConf)
 		if err != nil {
 			return err
 		}

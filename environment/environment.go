@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"os"
+	"time"
 
 	"github.com/abiosoft/colima/config"
 )
@@ -38,6 +39,9 @@ type HostActions interface {
 	// WithDir creates a new instance based on the current instance
 	// with the working directory set to dir.
 	WithDir(dir string) HostActions
+	// WithContext creates a new instance based on the current instance
+	// with non-interactive commands killed when ctx is done.
+	WithContext(ctx context.Context) HostActions
 	// Env retrieves environment variable on the host.
 	Env(string) string
 }
@@ -46,6 +50,9 @@ type HostActions interface {
 type GuestActions interface {
 	runActions
 	fileActions
+	// WithContext creates a new instance based on the current instance
+	// with non-interactive commands killed when ctx is done.
+	WithContext(ctx context.Context) GuestActions
 	// Start starts up the VM
 	Start(ctx context.Context, conf config.Config) error
 	// Stop shuts down the VM
@@ -68,6 +75,18 @@ type GuestActions interface {
 	User() (string, error)
 	// Arch returns the architecture of the VM.
 	Arch() Arch
+}
+
+// ProbeTimeout is the duration after which the guest is considered unresponsive
+// to a command that is expected to return promptly.
+const ProbeTimeout = 30 * time.Second
+
+// Probe runs a short-lived command in the guest whilst suppressing the output.
+// It fails if the command does not complete within ProbeTimeout.
+func Probe(guest GuestActions, args ...string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), ProbeTimeout)
+	defer cancel()
+	return guest.WithContext(ctx).RunQuiet(args...)
 }
 
 // Dependencies are dependencies that must exist on the host.

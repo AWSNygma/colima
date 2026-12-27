@@ -143,7 +143,7 @@ func (c containerdRuntime) Start(ctx context.Context) error {
 
 	// service startup takes few seconds, retry at most 10 times before giving up.
 	a.Retry("", time.Second*5, 10, func(int) error {
-		return c.guest.RunQuiet("sudo", "nerdctl", "info")
+		return environment.Probe(c.guest, "sudo", "nerdctl", "info")
 	})
 
 	a.Add(func() error {
@@ -154,7 +154,7 @@ func (c containerdRuntime) Start(ctx context.Context) error {
 }
 
 func (c containerdRuntime) Running(ctx context.Context) bool {
-	return c.systemctl.Active("containerd.service")
+	return environment.Probe(c.guest, "systemctl", "is-active", "containerd.service") == nil
 }
 
 func (c containerdRuntime) Stop(ctx context.Context, force bool) error {

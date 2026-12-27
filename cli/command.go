@@ -1,10 +1,13 @@
 package cli
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
 	"strconv"
+	"syscall"
+	"time"
 
 	log "github.com/sirupsen/logrus"
 )
@@ -23,6 +26,23 @@ func Command(command string, args ...string) *exec.Cmd { return runner.Command(c
 // CommandInteractive creates a new interactive command.
 func CommandInteractive(command string, args ...string) *exec.Cmd {
 	return runner.CommandInteractive(command, args...)
+}
+
+// CommandContext creates a new non-interactive command that is killed when ctx is done.
+//
+// The command runs in its own process group so that the processes it spawns
+// (e.g. limactl -> ssh) are killed as well, rather than left running.
+func CommandContext(ctx context.Context, command string, args ...string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, command, args...)
+	cmd.Stdout = os.Stdout
+	cmd.Stderr = os.Stderr
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	cmd.WaitDelay = time.Second * 2
+
+	log.Trace("cmd ", quotedArgs(cmd.Args))
+
+	return cmd
 }
 
 type commandRunner interface {

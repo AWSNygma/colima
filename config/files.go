@@ -50,8 +50,8 @@ var (
 	configBaseDir = requiredDir{
 		dir: func() (string, error) {
 			// colima home explicit config
-			dir := os.Getenv("COLIMA_HOME")
-			if _, err := os.Stat(dir); err == nil {
+			// the directory is created if missing.
+			if dir := os.Getenv("COLIMA_HOME"); dir != "" {
 				return dir, nil
 			}
 
@@ -61,7 +61,7 @@ var (
 				return "", err
 			}
 			// colima's config directory based on home directory
-			dir = filepath.Join(homeDir, ".colima")
+			dir := filepath.Join(homeDir, ".colima")
 			// validate existence of colima's config directory
 			_, err = os.Stat(dir)
 

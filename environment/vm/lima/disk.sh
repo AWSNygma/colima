@@ -29,9 +29,19 @@ if findmnt --noheadings --target "$MOUNT_POINT" >/dev/null 2>&1; then
 fi
 
 {{ if .Format }}
-echo 'type=83' | sudo sfdisk "$DISK"
-mkfs.ext4 "$DISK_PART"
-e2label "$DISK_PART" "$DISK_LABEL"
+# Never format a disk that may hold data. blkid exits with 2 when nothing is found,
+# any other failure means that the state of the disk cannot be determined.
+BLKID_STATUS=0
+DISK_FSTYPE="$(blkid -o value -s TYPE "$DISK_PART" 2>/dev/null)" || BLKID_STATUS=$?
+if [ -n "$DISK_FSTYPE" ]; then
+	echo "Disk already formatted with $DISK_FSTYPE, skipping format."
+elif [ "$BLKID_STATUS" -eq 0 ] || [ "$BLKID_STATUS" -eq 2 ]; then
+	echo 'type=83' | sudo sfdisk "$DISK"
+	mkfs.ext4 "$DISK_PART"
+	e2label "$DISK_PART" "$DISK_LABEL"
+else
+	echo "Unable to determine the state of the disk, skipping format."
+fi
 {{ end }}
 
 # mount disk

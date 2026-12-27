@@ -1,42 +1,41 @@
 package inotify
 
 import (
-	"reflect"
-	"strconv"
+	"context"
+	"errors"
+	"io"
+	"sync/atomic"
 	"testing"
+	"time"
+
+	"github.com/abiosoft/colima/environment"
+	"github.com/sirupsen/logrus"
 )
 
-func Test_omitChildrenDirectories(t *testing.T) {
-	tests := []struct {
-		args []string
-		want []string
-	}{
-		{
-			args: []string{"/", "/user", "/user/someone", "/a", "/a/ee", "/a/bb"},
-			want: []string{"/"},
-		},
-		{
-			args: []string{"/someone", "/user", "/user/someone", "/a", "/a/ee", "/a/bb", "/a"},
-			want: []string{"/a", "/someone", "/user"},
-		},
-		{
-			args: []string{"/someone", "/user/colima/projects/myworks", "/user/colima/projects", "/user/colima/projects/myworks", "/user/colima/projects", "/someone"},
-			want: []string{"/someone", "/user/colima/projects"},
-		},
-		{
-			args: []string{"/someone", "/user/colima/projects/myworks", "/user/colima/projects"},
-			want: []string{"/someone", "/user/colima/projects"},
-		},
-		{
-			args: []string{"/user/colima/projects"},
-			want: []string{"/user/colima/projects"},
-		},
+type brokenStreamGuest struct{ environment.GuestActions }
+
+func (b brokenStreamGuest) WithContext(context.Context) environment.GuestActions { return b }
+func (brokenStreamGuest) RunWith(io.Reader, io.Writer, ...string) error {
+	return errors.New("stream failed")
+}
+
+func Test_watchDockerEvents_fallsBackToPolling(t *testing.T) {
+	log := logrus.New()
+	log.SetOutput(io.Discard)
+	f := &inotifyProcess{log: logrus.NewEntry(log), guest: brokenStreamGuest{}}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	changes := make(chan struct{}, 1)
+	var streaming atomic.Bool
+	go f.watchDockerEvents(ctx, changes, &streaming)
+
+	select {
+	case <-changes:
+	case <-time.After(2 * time.Second):
+		t.Fatal("volumes must be refreshed when the stream fails")
 	}
-	for i, tt := range tests {
-		t.Run(strconv.Itoa(i), func(t *testing.T) {
-			if got := omitChildrenDirectories(tt.args); !reflect.DeepEqual(got, tt.want) {
-				t.Errorf("omitChildrenDirectories() = %v, want %v", got, tt.want)
-			}
-		})
+	if streaming.Load() {
+		t.Error("a failed stream must not be reported as active")
 	}
 }

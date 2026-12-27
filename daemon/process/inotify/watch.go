@@ -21,6 +21,8 @@ type dirWatcher interface {
 	Watch(ctx context.Context, dirs []string, c chan<- modEvent) error
 }
 
+const eventBufferSize = 8192
+
 type defaultWatcher struct {
 	log *logrus.Entry
 }
@@ -28,15 +30,18 @@ type defaultWatcher struct {
 // Watch implements dirWatcher
 func (d *defaultWatcher) Watch(ctx context.Context, dirs []string, mod chan<- modEvent) error {
 	log := d.log
-	c := make(chan notify.EventInfo, 1)
+	// events are dropped by the library when the channel is full.
+	c := make(chan notify.EventInfo, eventBufferSize)
 
 	for _, dir := range dirs {
 		dir, err := util.CleanPath(dir)
 		if err != nil {
+			notify.Stop(c)
 			return fmt.Errorf("invalid directory: %w", err)
 		}
 		err = notify.Watch(dir+"...", c, notify.Write)
 		if err != nil {
+			notify.Stop(c)
 			return fmt.Errorf("error watching directory recursively '%s': %w", dir, err)
 		}
 	}
@@ -48,10 +53,7 @@ func (d *defaultWatcher) Watch(ctx context.Context, dirs []string, mod chan<- mo
 			case <-ctx.Done():
 				notify.Stop(c)
 				log.Trace("stopping watcher")
-				if err := ctx.Err(); err != nil {
-					log.Trace(fmt.Errorf("error found in ctx: %w", err))
-					return
-				}
+				return
 
 			case e := <-c:
 				path := e.Path()
@@ -70,7 +72,11 @@ func (d *defaultWatcher) Watch(ctx context.Context, dirs []string, mod chan<- mo
 				}
 
 				// send modification event
-				mod <- modEvent{path: path, FileMode: stat.Mode()}
+				ev := modEvent{path: path, FileMode: stat.Mode(), modTime: stat.ModTime(), size: stat.Size()}
+				select {
+				case mod <- ev:
+				case <-ctx.Done():
+				}
 			}
 		}
 	}(ctx, c, mod)

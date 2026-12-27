@@ -148,7 +148,7 @@ func (c *incusRuntime) Provision(ctx context.Context) error {
 
 // Running implements environment.Container.
 func (c *incusRuntime) Running(ctx context.Context) bool {
-	return c.systemctl.Active("incus.service")
+	return environment.Probe(c.guest, "systemctl", "is-active", "incus.service") == nil
 }
 
 // ensureIncusUp (re)starts the incus daemon. incus uses systemd socket
@@ -284,7 +284,7 @@ func (c incusRuntime) guestIncusReady() bool {
 	)
 
 	for i := range attempts {
-		if c.guest.RunQuiet("incus", "info") == nil {
+		if environment.Probe(c.guest, "incus", "info") == nil {
 			return true
 		}
 		log.Tracef("incus not yet reachable by guest user (attempt %d/%d)", i+1, attempts)

@@ -2,6 +2,8 @@ package docker
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"time"
@@ -88,14 +90,19 @@ func (d dockerRuntime) Start(ctx context.Context) error {
 
 	// service startup takes few seconds, retry for a minute before giving up.
 	a.Retry("", time.Second, 60, func(int) error {
-		return d.guest.RunQuiet("sudo", "docker", "info")
+		return environment.Probe(d.guest, "sudo", "docker", "info")
 	})
 
 	// ensure docker is accessible without root
 	// otherwise, restart to ensure user is added to docker group
 	a.Add(func() error {
-		if err := d.guest.RunQuiet("docker", "info"); err == nil {
+		err := environment.Probe(d.guest, "docker", "info")
+		if err == nil {
 			return nil
+		}
+		// a slow response is not a permission issue, restarting would not help.
+		if errors.Is(err, context.DeadlineExceeded) {
+			return cli.ErrNonFatal(fmt.Errorf("docker is slow to respond: %w", err))
 		}
 		ctx := context.WithValue(ctx, cli.CtxKeyQuiet, true)
 		return d.guest.Restart(ctx)
@@ -105,7 +112,7 @@ func (d dockerRuntime) Start(ctx context.Context) error {
 }
 
 func (d dockerRuntime) Running(ctx context.Context) bool {
-	return d.systemctl.Active("docker.service")
+	return environment.Probe(d.guest, "systemctl", "is-active", "docker.service") == nil
 }
 
 func (d dockerRuntime) Stop(ctx context.Context, force bool) error {
