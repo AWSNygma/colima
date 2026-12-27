@@ -18,8 +18,27 @@ import (
 
 // HTTPClient encapsulates HTTP download operations
 type HTTPClient struct {
-	client    *http.Client
-	userAgent string
+	client       *http.Client
+	userAgent    string
+	stallTimeout time.Duration
+}
+
+// defaultStallTimeout is how long a download can go without receiving any data.
+const defaultStallTimeout = 60 * time.Second
+
+// stallReader calls the timer's function if no data is received before the timeout.
+type stallReader struct {
+	io.Reader
+	timer   *time.Timer
+	timeout time.Duration
+}
+
+func (s stallReader) Read(p []byte) (int, error) {
+	n, err := s.Reader.Read(p)
+	if n > 0 {
+		s.timer.Reset(s.timeout)
+	}
+	return n, err
 }
 
 // DownloadOptions configures a download operation
@@ -65,7 +84,8 @@ func NewHTTPClient() *HTTPClient {
 			// checkRedirect is left default - Go follows up to 10 redirects
 			// and returns the final response
 		},
-		userAgent: "colima/" + config.AppVersion().Version,
+		userAgent:    "colima/" + config.AppVersion().Version,
+		stallTimeout: defaultStallTimeout,
 	}
 }
 
@@ -99,6 +119,9 @@ func (h *HTTPClient) GetFinalURL(ctx context.Context, rawURL string) (string, er
 // Download performs a file download with optional resume support
 func (h *HTTPClient) Download(ctx context.Context, opts DownloadOptions) (*DownloadResult, error) {
 	result := &DownloadResult{}
+
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
 
 	// open destination file for writing (or appending if resuming)
 	var file *os.File
@@ -207,8 +230,14 @@ func (h *HTTPClient) Download(ctx context.Context, opts DownloadOptions) (*Downl
 	}
 
 	// stream response body to file
-	written, err := io.Copy(writer, resp.Body)
+	timer := time.AfterFunc(h.stallTimeout, func() { cancel(ErrDownloadStalled) })
+	defer timer.Stop()
+
+	written, err := io.Copy(writer, stallReader{Reader: resp.Body, timer: timer, timeout: h.stallTimeout})
 	if err != nil {
+		if cause := context.Cause(ctx); cause != nil {
+			err = cause
+		}
 		return result, &NetworkError{Op: "download", URL: opts.URL, Err: err}
 	}
 

@@ -15,6 +15,7 @@ var (
 	ErrHTTPStatus        = errors.New("HTTP error")
 	ErrResumeFailed      = errors.New("resume failed")
 	ErrSHAValidation     = errors.New("SHA validation failed")
+	ErrDownloadStalled   = errors.New("download stalled, no data received. Try again to resume")
 )
 
 // NetworkError wraps network-related errors with user-friendly messages
