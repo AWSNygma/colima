@@ -5,7 +5,13 @@ import (
 	"io"
 
 	"github.com/abiosoft/colima/config"
+	"github.com/abiosoft/colima/environment"
 )
+
+func (l limaVM) WithContext(ctx context.Context) environment.GuestActions {
+	l.host = l.host.WithContext(ctx)
+	return &l
+}
 
 func (l limaVM) Run(args ...string) error {
 	args = append([]string{lima}, args...)

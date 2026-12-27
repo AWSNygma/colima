@@ -88,13 +88,13 @@ func (d dockerRuntime) Start(ctx context.Context) error {
 
 	// service startup takes few seconds, retry for a minute before giving up.
 	a.Retry("", time.Second, 60, func(int) error {
-		return d.guest.RunQuiet("sudo", "docker", "info")
+		return environment.Probe(d.guest, "sudo", "docker", "info")
 	})
 
 	// ensure docker is accessible without root
 	// otherwise, restart to ensure user is added to docker group
 	a.Add(func() error {
-		if err := d.guest.RunQuiet("docker", "info"); err == nil {
+		if err := environment.Probe(d.guest, "docker", "info"); err == nil {
 			return nil
 		}
 		ctx := context.WithValue(ctx, cli.CtxKeyQuiet, true)
@@ -105,7 +105,7 @@ func (d dockerRuntime) Start(ctx context.Context) error {
 }
 
 func (d dockerRuntime) Running(ctx context.Context) bool {
-	return d.systemctl.Active("docker.service")
+	return environment.Probe(d.guest, "systemctl", "is-active", "docker.service") == nil
 }
 
 func (d dockerRuntime) Stop(ctx context.Context, force bool) error {

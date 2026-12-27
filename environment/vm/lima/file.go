@@ -24,10 +24,7 @@ func (l limaVM) Read(fileName string) (string, error) {
 func (l *limaVM) Write(fileName string, body []byte) error {
 	var stdin = bytes.NewReader(body)
 	dir := filepath.Dir(fileName)
-	if err := l.RunQuiet("sudo", "mkdir", "-p", dir); err != nil {
-		return fmt.Errorf("error creating directory '%s': %w", dir, err)
-	}
-	return l.RunWith(stdin, nil, "sudo", "sh", "-c", "cat > "+fileName)
+	return l.RunWith(stdin, nil, "sudo", "sh", "-c", `mkdir -p "$1" && cat > "$2"`, "sh", dir, fileName)
 }
 
 func (l *limaVM) Stat(fileName string) (os.FileInfo, error) {

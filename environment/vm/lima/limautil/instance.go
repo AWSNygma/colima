@@ -1,11 +1,12 @@
 package limautil
 
 import (
-	"bufio"
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"strings"
+	"sync"
 
 	"github.com/abiosoft/colima/config"
 	"github.com/abiosoft/colima/config/configmanager"
@@ -48,20 +49,16 @@ const (
 
 func getInstance(profileID string) (InstanceInfo, error) {
 	var i InstanceInfo
-	var buf bytes.Buffer
-	cmd := Limactl("list", profileID, "--json")
-	cmd.Stderr = nil
-	cmd.Stdout = &buf
-
-	if err := cmd.Run(); err != nil {
+	b, err := limactlQuery("list", profileID, "--json")
+	if err != nil {
 		return i, fmt.Errorf("error retrieving instance: %w", err)
 	}
 
-	if buf.Len() == 0 {
+	if len(b) == 0 {
 		return i, fmt.Errorf("instance '%s' does not exist", config.ProfileFromName(profileID).DisplayName)
 	}
 
-	if err := json.Unmarshal(buf.Bytes(), &i); err != nil {
+	if err := json.Unmarshal(b, &i); err != nil {
 		return i, fmt.Errorf("error retrieving instance: %w", err)
 	}
 
@@ -75,27 +72,56 @@ func getInstance(profileID string) (InstanceInfo, error) {
 
 // Instances returns Lima instances created by colima.
 func Instances(ids ...string) ([]InstanceInfo, error) {
+	instances, err := listInstances(ids...)
+	if err != nil {
+		return nil, err
+	}
+
+	// each address requires a command in the VM, retrieve them concurrently
+	// to prevent an unresponsive VM from delaying the others.
+	var wg sync.WaitGroup
+	for i := range instances {
+		if !instances[i].Running() {
+			continue
+		}
+		wg.Add(1)
+		go func(i *InstanceInfo) {
+			defer wg.Done()
+			if ip := i.ReachableIPAddress(); ip != fallbackIPAddress {
+				i.IPAddress = ip
+			}
+		}(&instances[i])
+	}
+	wg.Wait()
+
+	// network is low level, remove
+	for i := range instances {
+		instances[i].Network = nil
+	}
+
+	return instances, nil
+}
+
+// listInstances returns Lima instances created by colima, without the IP addresses.
+func listInstances(ids ...string) ([]InstanceInfo, error) {
 	limaIDs := make([]string, len(ids))
 	for i := range ids {
 		limaIDs[i] = config.ProfileFromName(ids[i]).ID
 	}
 	args := append([]string{"list", "--json"}, limaIDs...)
 
-	var buf bytes.Buffer
-	cmd := Limactl(args...)
-	cmd.Stderr = nil
-	cmd.Stdout = &buf
-
-	if err := cmd.Run(); err != nil {
+	b, err := limactlQuery(args...)
+	if err != nil {
 		return nil, fmt.Errorf("error retrieving instances: %w", err)
 	}
 
 	var instances []InstanceInfo
-	scanner := bufio.NewScanner(&buf)
-	for scanner.Scan() {
+	decoder := json.NewDecoder(bytes.NewReader(b))
+	for {
 		var i InstanceInfo
-		line := scanner.Bytes()
-		if err := json.Unmarshal(line, &i); err != nil {
+		if err := decoder.Decode(&i); err == io.EOF {
+			break
+		} else if err != nil {
 			return nil, fmt.Errorf("error retrieving instances: %w", err)
 		}
 
@@ -105,20 +131,10 @@ func Instances(ids ...string) ([]InstanceInfo, error) {
 		}
 
 		conf, _ := i.Config()
-		if i.Running() {
-			for _, n := range i.Network {
-				if n.Interface == NetInterface {
-					i.IPAddress = getIPAddress(i.Name, NetInterface)
-				}
-			}
-		}
 		i.Runtime = getRuntime(conf)
 
 		// rename to local friendly names
 		i.Name = config.ProfileFromName(i.Name).ShortName
-
-		// network is low level, remove
-		i.Network = nil
 
 		// report correct disk usage
 		if conf.Disk > 0 {
@@ -131,9 +147,10 @@ func Instances(ids ...string) ([]InstanceInfo, error) {
 	return instances, nil
 }
 
-// RunningInstances return Lima instances that are has a running status.
+// RunningInstances returns Lima instances that have a running status.
+// IP addresses are not included.
 func RunningInstances() ([]InstanceInfo, error) {
-	allInstances, err := Instances()
+	allInstances, err := listInstances()
 	if err != nil {
 		return nil, err
 	}

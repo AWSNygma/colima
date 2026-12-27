@@ -136,6 +136,7 @@ func (l *limaVM) resume(ctx context.Context, conf config.Config) error {
 	a := l.Init(ctx)
 
 	if l.Running(ctx) {
+		l.conf = conf
 		log.Println("already running")
 		return nil
 	}
@@ -182,6 +183,12 @@ func (l *limaVM) resume(ctx context.Context, conf config.Config) error {
 	a.Stage("starting")
 	a.Add(func() error {
 		return l.host.Run(limactl, "start", config.CurrentProfile().ID)
+	})
+
+	// adding it to command chain to execute only after successful startup.
+	a.Add(func() error {
+		l.conf = conf
+		return nil
 	})
 
 	l.addPostStartActions(a, conf)
@@ -291,7 +298,10 @@ func (l limaVM) User() (string, error) {
 }
 
 func (l limaVM) Arch() environment.Arch {
-	a, _ := l.RunOutput("uname", "-m")
+	ctx, cancel := context.WithTimeout(context.Background(), environment.ProbeTimeout)
+	defer cancel()
+
+	a, _ := l.WithContext(ctx).RunOutput("uname", "-m")
 	return environment.Arch(a)
 }
 

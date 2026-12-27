@@ -2,6 +2,7 @@ package host
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -25,14 +26,43 @@ var _ environment.Host = (*hostEnv)(nil)
 
 type hostEnv struct {
 	env []string
-	dir string // working directory
+	dir string          // working directory
+	ctx context.Context // when set, non-interactive commands are killed once done
 }
 
 func (h hostEnv) clone() hostEnv {
 	var newHost hostEnv
 	newHost.env = append(newHost.env, h.env...)
 	newHost.dir = h.dir
+	newHost.ctx = h.ctx
 	return newHost
+}
+
+func (h hostEnv) WithContext(ctx context.Context) environment.HostActions {
+	newHost := h.clone()
+	newHost.ctx = ctx
+	return newHost
+}
+
+// command prepares a non-interactive command.
+func (h hostEnv) command(args []string) *exec.Cmd {
+	var cmd *exec.Cmd
+	if h.ctx != nil {
+		cmd = cli.CommandContext(h.ctx, args[0], args[1:]...)
+	} else {
+		cmd = cli.Command(args[0], args[1:]...)
+	}
+	cmd.Env = append(os.Environ(), h.env...)
+	cmd.Dir = h.dir
+	return cmd
+}
+
+// cmdErr returns the reason for the failure if the command was killed by the context.
+func (h hostEnv) cmdErr(err error) error {
+	if err != nil && h.ctx != nil && h.ctx.Err() != nil {
+		return h.ctx.Err()
+	}
+	return err
 }
 
 func (h hostEnv) WithEnv(env ...string) environment.HostActions {
@@ -52,11 +82,7 @@ func (h hostEnv) Run(args ...string) error {
 	if len(args) == 0 {
 		return errors.New("args not specified")
 	}
-	cmd := cli.Command(args[0], args[1:]...)
-	cmd.Env = append(os.Environ(), h.env...)
-	if h.dir != "" {
-		cmd.Dir = h.dir
-	}
+	cmd := h.command(args)
 
 	lineHeight := 6
 	if cli.Settings.Verbose {
@@ -71,18 +97,14 @@ func (h hostEnv) Run(args ...string) error {
 	if err == nil {
 		return out.Close()
 	}
-	return err
+	return h.cmdErr(err)
 }
 
 func (h hostEnv) RunQuiet(args ...string) error {
 	if len(args) == 0 {
 		return errors.New("args not specified")
 	}
-	cmd := cli.Command(args[0], args[1:]...)
-	cmd.Env = append(os.Environ(), h.env...)
-	if h.dir != "" {
-		cmd.Dir = h.dir
-	}
+	cmd := h.command(args)
 
 	var errBuf bytes.Buffer
 	cmd.Stdout = nil
@@ -90,7 +112,7 @@ func (h hostEnv) RunQuiet(args ...string) error {
 
 	err := cmd.Run()
 	if err != nil {
-		return errCmd(cmd.Args, errBuf, err)
+		return errCmd(cmd.Args, errBuf, h.cmdErr(err))
 	}
 
 	return nil
@@ -101,11 +123,7 @@ func (h hostEnv) RunOutput(args ...string) (string, error) {
 		return "", errors.New("args not specified")
 	}
 
-	cmd := cli.Command(args[0], args[1:]...)
-	cmd.Env = append(os.Environ(), h.env...)
-	if h.dir != "" {
-		cmd.Dir = h.dir
-	}
+	cmd := h.command(args)
 
 	var buf, errBuf bytes.Buffer
 	cmd.Stdout = &buf
@@ -113,7 +131,7 @@ func (h hostEnv) RunOutput(args ...string) (string, error) {
 
 	err := cmd.Run()
 	if err != nil {
-		return "", errCmd(cmd.Args, errBuf, err)
+		return "", errCmd(cmd.Args, errBuf, h.cmdErr(err))
 	}
 
 	return strings.TrimSpace(buf.String()), nil
@@ -145,11 +163,7 @@ func (h hostEnv) RunWith(stdin io.Reader, stdout io.Writer, args ...string) erro
 	if len(args) == 0 {
 		return errors.New("args not specified")
 	}
-	cmd := cli.CommandInteractive(args[0], args[1:]...)
-	cmd.Env = append(os.Environ(), h.env...)
-	if h.dir != "" {
-		cmd.Dir = h.dir
-	}
+	cmd := h.command(args)
 
 	cmd.Stdin = stdin
 	cmd.Stdout = stdout
@@ -158,7 +172,7 @@ func (h hostEnv) RunWith(stdin io.Reader, stdout io.Writer, args ...string) erro
 	cmd.Stderr = &buf
 
 	if err := cmd.Run(); err != nil {
-		return errCmd(cmd.Args, buf, err)
+		return errCmd(cmd.Args, buf, h.cmdErr(err))
 	}
 
 	return nil

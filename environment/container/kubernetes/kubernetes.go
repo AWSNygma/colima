@@ -65,7 +65,7 @@ func (c kubernetesRuntime) isVersionInstalled(version string) bool {
 }
 
 func (c kubernetesRuntime) Running(context.Context) bool {
-	return c.guest.RunQuiet("sudo", "service", "k3s", "status") == nil
+	return environment.Probe(c.guest, "sudo", "service", "k3s", "status") == nil
 }
 
 func (c kubernetesRuntime) runtime() string {
@@ -158,7 +158,7 @@ func (c kubernetesRuntime) Start(ctx context.Context) error {
 		return c.systemctl.Start("k3s.service")
 	})
 	a.Retry("", time.Second*2, 10, func(int) error {
-		return c.guest.RunQuiet("kubectl", "cluster-info")
+		return environment.Probe(c.guest, "kubectl", "cluster-info")
 	})
 
 	if err := a.Exec(); err != nil {
@@ -269,7 +269,7 @@ func (c kubernetesRuntime) Dependencies() []string {
 }
 
 func (c kubernetesRuntime) Version(context.Context) string {
-	version, _ := c.host.RunOutput("kubectl", "--context", config.CurrentProfile().ID, "version", "--short")
+	version, _ := c.host.RunOutput("kubectl", "--context", config.CurrentProfile().ID, "version", "--request-timeout=10s")
 	return version
 }
 

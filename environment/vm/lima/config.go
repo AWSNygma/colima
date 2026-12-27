@@ -4,46 +4,52 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"path/filepath"
+
+	"github.com/abiosoft/colima/environment"
 )
 
 const configFile = "/etc/colima/colima.json"
 
-func (l limaVM) getConf() map[string]string {
-	log := l.Logger(context.Background())
+// getConf returns the settings stored in the VM.
+// A missing settings file is not an error.
+func (l limaVM) getConf() (map[string]string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), environment.ProbeTimeout)
+	defer cancel()
 
 	obj := map[string]string{}
-	b, err := l.Read(configFile)
+	b, err := l.WithContext(ctx).RunOutput("sudo", "sh", "-c", `if [ -f "$1" ]; then cat "$1"; fi`, "sh", configFile)
 	if err != nil {
-		log.Trace(fmt.Errorf("error reading config file: %w", err))
-
-		return obj
+		return obj, fmt.Errorf("error reading config file: %w", err)
 	}
 
 	// we do not care if it fails
 	_ = json.Unmarshal([]byte(b), &obj)
 
-	return obj
+	return obj, nil
 }
-func (l limaVM) Get(key string) string {
-	if val, ok := l.getConf()[key]; ok {
-		return val
-	}
 
-	return ""
+func (l limaVM) Get(key string) string {
+	obj, err := l.getConf()
+	if err != nil {
+		l.Logger(context.Background()).Trace(err)
+	}
+	return obj[key]
 }
 
 func (l limaVM) Set(key, value string) error {
-	obj := l.getConf()
+	obj, err := l.getConf()
+	if err != nil {
+		// do not proceed, other settings would be lost.
+		return fmt.Errorf("error saving settings: %w", err)
+	}
+	if current, ok := obj[key]; ok && current == value {
+		return nil
+	}
 	obj[key] = value
 
 	b, err := json.Marshal(obj)
 	if err != nil {
 		return fmt.Errorf("error marshalling settings to json: %w", err)
-	}
-
-	if err := l.Run("sudo", "mkdir", "-p", filepath.Dir(configFile)); err != nil {
-		return fmt.Errorf("error saving settings: %w", err)
 	}
 
 	if err := l.Write(configFile, b); err != nil {
