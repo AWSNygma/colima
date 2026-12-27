@@ -4,10 +4,14 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"path/filepath"
 
 	"github.com/abiosoft/colima/config"
 	"github.com/abiosoft/colima/store"
 )
+
+// DiskDir returns the directory of the lima disk for the profile.
+func DiskDir(profileID string) string { return filepath.Join(config.LimaDir(), "_disks", profileID) }
 
 // HasDisk checks if a lima disk exists for the current instance.
 func HasDisk() bool {
