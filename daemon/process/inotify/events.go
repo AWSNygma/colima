@@ -50,7 +50,7 @@ func syncEventCmd(events ...modEvent) []string {
 
 const (
 	// syncDelay is the duration to wait for more events before syncing.
-	syncDelay = 100 * time.Millisecond
+	syncDelay = 20 * time.Millisecond
 	// syncTimeout is the timeout for syncing a batch of events.
 	syncTimeout = 60 * time.Second
 

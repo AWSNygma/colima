@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/abiosoft/colima/environment"
@@ -64,10 +65,10 @@ func (f *inotifyProcess) monitorContainerVolumes(ctx context.Context, c chan<- [
 	go func() {
 		// containers starting and stopping, only available for docker.
 		changes := make(chan struct{}, 1)
-		interval := volumesInterval
+		// whether changes are currently being reported, otherwise rely on polling.
+		var streaming atomic.Bool
 		if f.runtime == docker.Name {
-			go f.watchDockerEvents(ctx, changes)
-			interval = volumesResyncInterval
+			go f.watchDockerEvents(ctx, changes, &streaming)
 		}
 
 		delay := volumesInterval
@@ -86,7 +87,10 @@ func (f *inotifyProcess) monitorContainerVolumes(ctx context.Context, c chan<- [
 				delay = volumesInterval
 				continue
 			}
-			delay = interval
+			delay = volumesInterval
+			if streaming.Load() {
+				delay = volumesResyncInterval
+			}
 
 			select {
 			case c <- vols:
@@ -101,20 +105,35 @@ func (f *inotifyProcess) monitorContainerVolumes(ctx context.Context, c chan<- [
 
 // watchDockerEvents sends to changes when a container is started or stopped.
 // The events stream is restarted if interrupted e.g. when docker is restarted.
-func (f *inotifyProcess) watchDockerEvents(ctx context.Context, changes chan<- struct{}) {
+func (f *inotifyProcess) watchDockerEvents(ctx context.Context, changes chan<- struct{}, streaming *atomic.Bool) {
+	delay := volumesInterval
 	for ctx.Err() == nil {
+		started := time.Now()
+		streaming.Store(true)
 		err := f.guest.WithContext(ctx).RunWith(nil, notifyWriter(changes), "docker", "events",
 			"--filter", "type=container",
 			"--filter", "event=start",
 			"--filter", "event=die",
-			"--format", "{{.ID}}",
+			"--format", "{{.Type}}",
 		)
-		f.log.Trace(fmt.Errorf("docker events stream ended: %w", err))
+		streaming.Store(false)
+		if ctx.Err() != nil {
+			return
+		}
+		f.log.Warn(fmt.Sprintf("docker events stream ended, falling back to polling: %v", err))
 
+		// changes may have been missed, and polling needs to resume.
+		_, _ = notifyWriter(changes).Write(nil)
+
+		// back off if the stream is not usable
+		if time.Since(started) > volumesResyncInterval {
+			delay = volumesInterval
+		}
 		select {
 		case <-ctx.Done():
-		case <-time.After(volumesInterval):
+		case <-time.After(delay):
 		}
+		delay = min(delay*2, maxStreamRetryInterval)
 	}
 }
 

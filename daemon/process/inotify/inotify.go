@@ -19,6 +19,9 @@ const volumesInterval = 5 * time.Second
 // volumesResyncInterval is the interval when changes are reported by the runtime.
 const volumesResyncInterval = 60 * time.Second
 
+// maxStreamRetryInterval is the maximum interval for retrying a failed stream of changes.
+const maxStreamRetryInterval = 5 * time.Minute
+
 type Args struct {
 	environment.GuestActions
 	Dirs    []string
