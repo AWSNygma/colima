@@ -12,7 +12,12 @@ import (
 )
 
 const Name = "inotify"
+
+// volumesInterval is the interval for checking the container volumes.
 const volumesInterval = 5 * time.Second
+
+// volumesResyncInterval is the interval when changes are reported by the runtime.
+const volumesResyncInterval = 60 * time.Second
 
 type Args struct {
 	environment.GuestActions

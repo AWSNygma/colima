@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/abiosoft/colima/environment"
 	"github.com/abiosoft/colima/environment/container/containerd"
 	"github.com/abiosoft/colima/environment/container/docker"
 )
@@ -34,7 +35,9 @@ func (f *inotifyProcess) monitorContainerVolumes(ctx context.Context, c chan<- [
 
 		case containerd.Name:
 			var namespaces []string
-			out, err := f.guest.RunOutput("sudo", "nerdctl", "namespace", "list", "-q")
+			ctx, cancel := context.WithTimeout(ctx, environment.ProbeTimeout)
+			defer cancel()
+			out, err := f.guest.WithContext(ctx).RunOutput("sudo", "nerdctl", "namespace", "list", "-q")
 			if err != nil {
 				return nil, fmt.Errorf("error retrieving containerd namespaces: %w", err)
 			}
@@ -59,20 +62,36 @@ func (f *inotifyProcess) monitorContainerVolumes(ctx context.Context, c chan<- [
 	}
 
 	go func() {
+		// containers starting and stopping, only available for docker.
+		changes := make(chan struct{}, 1)
+		interval := volumesInterval
+		if f.runtime == docker.Name {
+			go f.watchDockerEvents(ctx, changes)
+			interval = volumesResyncInterval
+		}
+
+		delay := volumesInterval
 		for {
 			select {
 			case <-ctx.Done():
 				log.Trace("stop signal received")
-				err := ctx.Err()
-				if err != nil {
-					log.Trace(fmt.Errorf("error during stop: %w", err))
-				}
-			case <-time.After(volumesInterval):
-				if vols, err := fetch(); err != nil {
-					log.Error(err)
-				} else {
-					c <- vols
-				}
+				return
+			case <-changes:
+			case <-time.After(delay):
+			}
+
+			vols, err := fetch()
+			if err != nil {
+				log.Error(err)
+				delay = volumesInterval
+				continue
+			}
+			delay = interval
+
+			select {
+			case c <- vols:
+			case <-ctx.Done():
+				return
 			}
 		}
 	}()
@@ -80,15 +99,49 @@ func (f *inotifyProcess) monitorContainerVolumes(ctx context.Context, c chan<- [
 	return nil
 }
 
+// watchDockerEvents sends to changes when a container is started or stopped.
+// The events stream is restarted if interrupted e.g. when docker is restarted.
+func (f *inotifyProcess) watchDockerEvents(ctx context.Context, changes chan<- struct{}) {
+	for ctx.Err() == nil {
+		err := f.guest.WithContext(ctx).RunWith(nil, notifyWriter(changes), "docker", "events",
+			"--filter", "type=container",
+			"--filter", "event=start",
+			"--filter", "event=die",
+			"--format", "{{.ID}}",
+		)
+		f.log.Trace(fmt.Errorf("docker events stream ended: %w", err))
+
+		select {
+		case <-ctx.Done():
+		case <-time.After(volumesInterval):
+		}
+	}
+}
+
+// notifyWriter is a writer that discards the content and only signals that there was a write.
+type notifyWriter chan<- struct{}
+
+func (n notifyWriter) Write(p []byte) (int, error) {
+	select {
+	case n <- struct{}{}:
+	default: // already signalled
+	}
+	return len(p), nil
+}
+
 func (f *inotifyProcess) fetchVolumes(cmdArgs ...string) ([]string, error) {
 	log := f.log
+
+	ctx, cancel := context.WithTimeout(context.Background(), environment.ProbeTimeout)
+	defer cancel()
+	guest := f.guest.WithContext(ctx)
 
 	// fetch all containers
 	var containers []string
 	{
 		args := append([]string{}, cmdArgs...)
 		args = append(args, "ps", "-q")
-		out, err := f.guest.RunOutput(args...)
+		out, err := guest.RunOutput(args...)
 		if err != nil {
 			return nil, fmt.Errorf("error listing containers: %w", err)
 		}
@@ -112,7 +165,7 @@ func (f *inotifyProcess) fetchVolumes(cmdArgs ...string) ([]string, error) {
 		args = append(args, containers...)
 
 		var buf bytes.Buffer
-		if err := f.guest.RunWith(nil, &buf, args...); err != nil {
+		if err := guest.RunWith(nil, &buf, args...); err != nil {
 			return nil, fmt.Errorf("error inspecting containers: %w", err)
 		}
 		if err := json.NewDecoder(&buf).Decode(&resp); err != nil {
