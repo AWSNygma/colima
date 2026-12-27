@@ -3,9 +3,12 @@ package lima
 import (
 	"bytes"
 	"fmt"
+	"net"
+	"time"
 
 	"github.com/abiosoft/colima/config"
 	"github.com/abiosoft/colima/environment/vm/lima/limautil"
+	"github.com/sirupsen/logrus"
 )
 
 const (
@@ -17,6 +20,21 @@ func hasDnsmasq(l *limaVM) bool {
 	// Check if dnsmasq is installed
 	status, err := l.RunOutput("dpkg-query", "--show", "--showformat=${db:Status-Status}", "dnsmasq")
 	return err == nil && status == "installed"
+}
+
+// internalIPAddress returns the internal IP address of the VM.
+// The address may not be available immediately after boot.
+func internalIPAddress() string {
+	const attempts = 5
+	for i := range attempts {
+		if i > 0 {
+			time.Sleep(time.Second)
+		}
+		if ip := limautil.InternalIPAddress(config.CurrentProfile().ID); net.ParseIP(ip) != nil {
+			return ip
+		}
+	}
+	return ""
 }
 
 func (l *limaVM) setupDNS(conf config.Config) error {
@@ -38,7 +56,12 @@ func (l *limaVM) setupDNS(conf config.Config) error {
 		"host.lima.internal":   gatewayAddr,
 	}
 
-	internalIP := limautil.InternalIPAddress(config.CurrentProfile().ID)
+	internalIP := internalIPAddress()
+	if internalIP == "" {
+		// an empty address would leave the VM without a usable nameserver
+		logrus.Warnln("unable to retrieve the internal IP address of the VM, skipping DNS setup")
+		return nil
+	}
 
 	// extra dns entries
 	dnsHosts["colima.internal"] = internalIP
