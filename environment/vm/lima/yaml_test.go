@@ -160,3 +160,18 @@ func Test_limaVMType(t *testing.T) {
 		})
 	}
 }
+
+func Test_newConf_mountType(t *testing.T) {
+	if !util.MacOS13OrNewerOnArm() {
+		t.Skip("requires Apple Silicon")
+	}
+	for _, vmType := range []string{limaconfig.VZ, limaconfig.Krunkit} {
+		conf, err := newConf(t.Context(), config.Config{VMType: vmType, Arch: string(environment.HostArch()), MountType: "virtiofs"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if conf.MountType != limaconfig.VIRTIOFS {
+			t.Errorf("mount type for %s = %s, want %s", vmType, conf.MountType, limaconfig.VIRTIOFS)
+		}
+	}
+}
