@@ -6,6 +6,7 @@ import (
 	"os"
 
 	"github.com/abiosoft/colima/config"
+	"github.com/abiosoft/colima/util/fsutil"
 	"github.com/sirupsen/logrus"
 )
 
@@ -42,7 +43,7 @@ func save(s Store) error {
 		return fmt.Errorf("error marshaling store: %w", err)
 	}
 
-	if err := os.WriteFile(storeFile(), b, 0o644); err != nil {
+	if err := fsutil.WriteFileAtomic(storeFile(), b, 0o644); err != nil {
 		return fmt.Errorf("error writing store file: %w", err)
 	}
 
